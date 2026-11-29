@@ -1,0 +1,53 @@
+name: Project CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: project-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CI: 'true'
+  HUSKY: '0'
+
+jobs:
+  repository:
+    name: Repository checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check whitespace and conflict markers in changes
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [ -n "$BASE_SHA" ] && ! [[ "$BASE_SHA" =~ ^0+$ ]] && git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then
+            git diff --check "$BASE_SHA" HEAD
+          else
+            git show --format= --check HEAD
+          fi
+      - name: Validate package manifests
+        run: |
+          python3 - <<'PY'
+          import json
+          import pathlib
+          import subprocess
+          files = subprocess.check_output(['git', 'ls-files', '-z']).decode().split('\0')
+          count = 0
+          for name in files:
+              if pathlib.PurePosixPath(name).name in {'package.json', 'package-lock.json', 'npm-shrinkwrap.json', 'composer.json'}:
+                  json.loads(pathlib.Path(name).read_text(encoding='utf-8-sig'))
+                  count += 1
+          print(f'Validated {count} JSON manifests')
+          PY
+      - name: Report test coverage
+        run: echo 'No automated test/build command is configured on this branch. Repository checks only.' >> "$GITHUB_STEP_SUMMARY"
